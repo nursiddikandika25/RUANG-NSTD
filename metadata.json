@@ -1,0 +1,8 @@
+{
+  "name": "RUANG NSTD — Bimbingan Belajar Anak Pra-Sekolah",
+  "description": "Pusat bimbingan belajar anak pra-sekolah RUANG NSTD dengan lembar soal siap cetak warna-warni untuk Level 1 sampai 6, kolom penilaian guru, latihan interaktif, dan sertifikat kelulusan resmi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

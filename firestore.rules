@@ -1,0 +1,359 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner() {
+      return isVerified() && request.auth.token.email == 'nursiddikandika@gmail.com';
+    }
+
+    function isActiveTeacher() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/teachers/$(request.auth.uid))
+        && get(/databases/$(database)/documents/teachers/$(request.auth.uid)).data.active == true;
+    }
+
+    function isStaff() {
+      return isOwner() || isActiveTeacher();
+    }
+
+    // Startup connectivity test doc (zero sensitive data)
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // School branding & staff display settings
+    match /school_settings/{settingId} {
+      function isValidSchoolSettings(data) {
+        return data.keys().hasAll([
+            'centerName', 'tagline', 'principalName', 'defaultTeacherName',
+            'cityName', 'ownerUid', 'updatedAt'
+          ])
+          && data.keys().hasOnly([
+            'centerName', 'tagline', 'principalName', 'defaultTeacherName',
+            'cityName', 'ownerUid', 'updatedAt'
+          ])
+          && data.centerName is string && data.centerName.size() >= 2 && data.centerName.size() <= 80
+          && data.tagline is string && data.tagline.size() >= 2 && data.tagline.size() <= 160
+          && data.principalName is string && data.principalName.size() >= 2 && data.principalName.size() <= 80
+          && data.defaultTeacherName is string && data.defaultTeacherName.size() >= 2 && data.defaultTeacherName.size() <= 80
+          && data.cityName is string && data.cityName.size() >= 2 && data.cityName.size() <= 60
+          && data.ownerUid is string && data.ownerUid.size() <= 128
+          && data.updatedAt is timestamp;
+      }
+
+      allow get: if settingId == 'main';
+      allow create, update: if isOwner()
+        && settingId == 'main'
+        && isValidSchoolSettings(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // Teacher invite codes (no list for non-owners so codes cannot be scraped)
+    match /teacher_invites/{inviteCode} {
+      function isValidTeacherInvite(data) {
+        return data.keys().hasAll(['code', 'teacherName', 'active', 'createdByUid', 'createdAt'])
+          && data.keys().hasOnly(['code', 'teacherName', 'active', 'createdByUid', 'createdAt'])
+          && data.code is string && data.code.size() >= 4 && data.code.size() <= 40 && data.code.matches('^[a-zA-Z0-9_\\-]+$')
+          && data.teacherName is string && data.teacherName.size() >= 2 && data.teacherName.size() <= 80
+          && data.active is bool
+          && data.createdByUid is string && data.createdByUid.size() <= 128
+          && data.createdAt is timestamp;
+      }
+
+      allow get: if isSignedIn() && isValidId(inviteCode);
+      allow list: if isOwner();
+      allow create: if isOwner()
+        && isValidId(inviteCode)
+        && isValidTeacherInvite(incoming())
+        && incoming().code == inviteCode
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isOwner()
+        && isValidId(inviteCode)
+        && isValidTeacherInvite(incoming())
+        && incoming().code == existing().code
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['active', 'teacherName']);
+      allow delete: if isOwner() && isValidId(inviteCode);
+    }
+
+    // Verified teachers
+    match /teachers/{teacherUid} {
+      function isValidTeacherProfile(data) {
+        return data.keys().hasAll(['uid', 'name', 'inviteCode', 'active', 'createdAt'])
+          && data.keys().hasOnly(['uid', 'name', 'inviteCode', 'active', 'createdAt'])
+          && isValidId(data.uid)
+          && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+          && data.inviteCode is string && data.inviteCode.size() >= 4 && data.inviteCode.size() <= 40 && data.inviteCode.matches('^[a-zA-Z0-9_\\-]+$')
+          && data.active is bool
+          && data.createdAt is timestamp;
+      }
+
+      allow get: if isSignedIn() && isValidId(teacherUid) && (request.auth.uid == teacherUid || isOwner());
+      allow list: if isOwner();
+      allow create: if isSignedIn()
+        && isValidId(teacherUid)
+        && isValidTeacherProfile(incoming())
+        && incoming().uid == teacherUid
+        && incoming().createdAt == request.time
+        && (
+          isOwner() || (
+            request.auth.uid == teacherUid
+            && incoming().active == true
+            && exists(/databases/$(database)/documents/teacher_invites/$(incoming().inviteCode))
+            && get(/databases/$(database)/documents/teacher_invites/$(incoming().inviteCode)).data.active == true
+          )
+        );
+      allow update: if isOwner()
+        && isValidId(teacherUid)
+        && isValidTeacherProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['active', 'name']);
+      allow delete: if isOwner() && isValidId(teacherUid);
+    }
+
+    // Students
+    match /students/{studentId} {
+      function isValidStudentProfile(data) {
+        return data.keys().hasAll([
+            'id', 'parentUid', 'parentName', 'name', 'ageGroup',
+            'unlockedIndex', 'completedCount', 'totalScoreSum',
+            'certificateNumber', 'graduationDate', 'graduationPredicate',
+            'createdAt', 'updatedAt'
+          ])
+          && data.keys().hasOnly([
+            'id', 'parentUid', 'parentName', 'name', 'ageGroup',
+            'unlockedIndex', 'completedCount', 'totalScoreSum',
+            'certificateNumber', 'graduationDate', 'graduationPredicate',
+            'createdAt', 'updatedAt'
+          ])
+          && isValidId(data.id)
+          && data.parentUid is string && data.parentUid.size() > 0 && data.parentUid.size() <= 128
+          && data.parentName is string && data.parentName.size() >= 2 && data.parentName.size() <= 80
+          && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+          && data.ageGroup is string && data.ageGroup.size() >= 2 && data.ageGroup.size() <= 50
+          && data.unlockedIndex is number && data.unlockedIndex >= 0 && data.unlockedIndex <= 18
+          && data.completedCount is number && data.completedCount >= 0 && data.completedCount <= 18
+          && data.totalScoreSum is number && data.totalScoreSum >= 0 && data.totalScoreSum <= 1800
+          && data.certificateNumber is string && data.certificateNumber.size() <= 40
+          && data.graduationDate is string && data.graduationDate.size() <= 20
+          && data.graduationPredicate is string && data.graduationPredicate.size() <= 100
+          && data.createdAt is timestamp
+          && data.updatedAt is timestamp;
+      }
+
+      allow get: if isValidId(studentId) && (
+        isStaff() || (isSignedIn() && existing().parentUid == request.auth.uid)
+      );
+      allow list: if isStaff() || (isSignedIn() && resource.data.parentUid == request.auth.uid);
+
+      allow create: if isSignedIn()
+        && isValidId(studentId)
+        && isValidStudentProfile(incoming())
+        && incoming().id == studentId
+        && incoming().parentUid == request.auth.uid
+        && incoming().unlockedIndex == 0
+        && incoming().completedCount == 0
+        && incoming().totalScoreSum == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(studentId)
+        && isValidStudentProfile(incoming())
+        && incoming().id == existing().id
+        && incoming().parentUid == existing().parentUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isSignedIn()
+            && existing().parentUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'ageGroup', 'updatedAt'])
+          ) || (
+            isStaff()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'unlockedIndex', 'completedCount', 'totalScoreSum',
+              'certificateNumber', 'graduationDate', 'graduationPredicate', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isOwner() && isValidId(studentId);
+
+      // Isolated parent PII contact subcollection
+      match /private/{docId} {
+        function isValidStudentPrivateContact(data) {
+          return data.keys().hasAll(['whatsapp', 'parentEmail', 'updatedAt'])
+            && data.keys().hasOnly(['whatsapp', 'parentEmail', 'updatedAt'])
+            && data.whatsapp is string && data.whatsapp.size() <= 30
+            && data.parentEmail is string && data.parentEmail.size() <= 120
+            && data.updatedAt is timestamp;
+        }
+
+        allow get, list: if isValidId(studentId) && (
+          isStaff() || (
+            isSignedIn()
+            && exists(/databases/$(database)/documents/students/$(studentId))
+            && get(/databases/$(database)/documents/students/$(studentId)).data.parentUid == request.auth.uid
+          )
+        );
+        allow create: if isSignedIn()
+          && isValidId(studentId)
+          && docId == 'contact'
+          && isValidStudentPrivateContact(incoming())
+          && incoming().updatedAt == request.time
+          && (
+            isOwner() || (
+              existsAfter(/databases/$(database)/documents/students/$(studentId))
+              && getAfter(/databases/$(database)/documents/students/$(studentId)).data.parentUid == request.auth.uid
+            )
+          );
+        allow update: if isSignedIn()
+          && isValidId(studentId)
+          && docId == 'contact'
+          && isValidStudentPrivateContact(incoming())
+          && incoming().updatedAt == request.time
+          && (
+            isOwner() || (
+              exists(/databases/$(database)/documents/students/$(studentId))
+              && get(/databases/$(database)/documents/students/$(studentId)).data.parentUid == request.auth.uid
+            )
+          );
+        allow delete: if isOwner() && isValidId(studentId);
+      }
+    }
+
+    // Worksheet submissions & teacher grades
+    match /submissions/{submissionId} {
+      function isValidLongId(id) {
+        return id is string && id.size() > 0 && id.size() <= 160 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      }
+
+      function isValidAspect(val) {
+        return val is string && val in ['Sangat Baik', 'Baik', 'Perlu Bimbingan'];
+      }
+
+      function isValidSubmission(data) {
+        return data.keys().hasAll([
+            'id', 'studentId', 'parentUid', 'worksheetId', 'worksheetIndex',
+            'mode', 'status', 'fileName', 'attachmentDataUrl', 'studentNote',
+            'autoScore', 'score', 'stars', 'kerapian', 'ketepatan', 'kemandirian',
+            'teacherNote', 'teacherName', 'gradedByUid', 'submittedAt', 'updatedAt'
+          ])
+          && data.keys().hasOnly([
+            'id', 'studentId', 'parentUid', 'worksheetId', 'worksheetIndex',
+            'mode', 'status', 'fileName', 'attachmentDataUrl', 'studentNote',
+            'autoScore', 'score', 'stars', 'kerapian', 'ketepatan', 'kemandirian',
+            'teacherNote', 'teacherName', 'gradedByUid', 'submittedAt', 'updatedAt'
+          ])
+          && isValidLongId(data.id)
+          && isValidId(data.studentId)
+          && data.parentUid is string && data.parentUid.size() > 0 && data.parentUid.size() <= 128
+          && data.worksheetId is string && data.worksheetId.size() >= 3 && data.worksheetId.size() <= 20
+          && data.worksheetIndex is number && data.worksheetIndex >= 0 && data.worksheetIndex <= 17
+          && data.mode is string && data.mode in ['upload', 'interactive', 'offline']
+          && data.status is string && data.status in ['submitted', 'graded']
+          && data.fileName is string && data.fileName.size() <= 120
+          && data.attachmentDataUrl is string && data.attachmentDataUrl.size() <= 150000
+          && data.studentNote is string && data.studentNote.size() <= 300
+          && data.autoScore is number && data.autoScore >= 0 && data.autoScore <= 100
+          && data.score is number && data.score >= 0 && data.score <= 100
+          && data.stars is number && data.stars >= 1 && data.stars <= 5
+          && isValidAspect(data.kerapian)
+          && isValidAspect(data.ketepatan)
+          && isValidAspect(data.kemandirian)
+          && data.teacherNote is string && data.teacherNote.size() <= 400
+          && data.teacherName is string && data.teacherName.size() <= 80
+          && data.gradedByUid is string && data.gradedByUid.size() <= 128
+          && data.submittedAt is timestamp
+          && data.updatedAt is timestamp;
+      }
+
+      allow get: if isValidLongId(submissionId) && (
+        isStaff() || (isSignedIn() && existing().parentUid == request.auth.uid)
+      );
+      allow list: if isStaff() || (isSignedIn() && resource.data.parentUid == request.auth.uid);
+
+      allow create: if isSignedIn()
+        && isValidLongId(submissionId)
+        && isValidSubmission(incoming())
+        && incoming().id == submissionId
+        && incoming().submittedAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/students/$(incoming().studentId))
+        && (
+          (
+            incoming().parentUid == request.auth.uid
+            && incoming().status == 'submitted'
+            && incoming().gradedByUid == ''
+            && get(/databases/$(database)/documents/students/$(incoming().studentId)).data.parentUid == request.auth.uid
+            && incoming().worksheetIndex <= get(/databases/$(database)/documents/students/$(incoming().studentId)).data.unlockedIndex
+          ) || (
+            isStaff()
+            && incoming().status == 'graded'
+            && incoming().gradedByUid == request.auth.uid
+            && incoming().parentUid == get(/databases/$(database)/documents/students/$(incoming().studentId)).data.parentUid
+          )
+        );
+
+      allow update: if isSignedIn()
+        && isValidLongId(submissionId)
+        && isValidSubmission(incoming())
+        && incoming().id == existing().id
+        && incoming().studentId == existing().studentId
+        && incoming().parentUid == existing().parentUid
+        && incoming().worksheetId == existing().worksheetId
+        && incoming().worksheetIndex == existing().worksheetIndex
+        && incoming().submittedAt == existing().submittedAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            existing().parentUid == request.auth.uid
+            && existing().status == 'submitted'
+            && incoming().status == 'submitted'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'mode', 'fileName', 'attachmentDataUrl', 'studentNote', 'autoScore', 'updatedAt'
+            ])
+          ) || (
+            isStaff()
+            && incoming().status == 'graded'
+            && incoming().gradedByUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'score', 'stars', 'kerapian', 'ketepatan', 'kemandirian',
+              'teacherNote', 'teacherName', 'gradedByUid', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isOwner() && isValidLongId(submissionId);
+    }
+  }
+}

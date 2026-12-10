@@ -1,0 +1,168 @@
+{
+  "entities": {
+    "SchoolSettings": {
+      "title": "SchoolSettings",
+      "description": "Global configuration and branding metadata for RUANG NSTD.",
+      "type": "object",
+      "properties": {
+        "centerName": { "type": "string", "maxLength": 80 },
+        "tagline": { "type": "string", "maxLength": 160 },
+        "principalName": { "type": "string", "maxLength": 80 },
+        "defaultTeacherName": { "type": "string", "maxLength": 80 },
+        "cityName": { "type": "string", "maxLength": 60 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["centerName", "tagline", "principalName", "defaultTeacherName", "cityName", "ownerUid", "updatedAt"]
+    },
+    "TeacherInvite": {
+      "title": "TeacherInvite",
+      "description": "Owner-issued access code allowing a teacher to activate their Guru role.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "maxLength": 40, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teacherName": { "type": "string", "maxLength": 80 },
+        "active": { "type": "boolean" },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "teacherName", "active", "createdByUid", "createdAt"]
+    },
+    "TeacherProfile": {
+      "title": "TeacherProfile",
+      "description": "Verified teacher profile authorized to grade student worksheets.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 80 },
+        "inviteCode": { "type": "string", "maxLength": 40, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "inviteCode", "active", "createdAt"]
+    },
+    "StudentProfile": {
+      "title": "StudentProfile",
+      "description": "Enrolled preschool student record owned by parentUid with sequential task unlock state.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "parentUid": { "type": "string", "maxLength": 128 },
+        "parentName": { "type": "string", "maxLength": 80 },
+        "name": { "type": "string", "maxLength": 80 },
+        "ageGroup": { "type": "string", "maxLength": 50 },
+        "unlockedIndex": { "type": "number" },
+        "completedCount": { "type": "number" },
+        "totalScoreSum": { "type": "number" },
+        "certificateNumber": { "type": "string", "maxLength": 40 },
+        "graduationDate": { "type": "string", "maxLength": 20 },
+        "graduationPredicate": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "parentUid",
+        "parentName",
+        "name",
+        "ageGroup",
+        "unlockedIndex",
+        "completedCount",
+        "totalScoreSum",
+        "certificateNumber",
+        "graduationDate",
+        "graduationPredicate",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudentPrivateContact": {
+      "title": "StudentPrivateContact",
+      "description": "Isolated PII contact info for parent/student.",
+      "type": "object",
+      "properties": {
+        "whatsapp": { "type": "string", "maxLength": 30 },
+        "parentEmail": { "type": "string", "maxLength": 120 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["whatsapp", "parentEmail", "updatedAt"]
+    },
+    "WorksheetSubmission": {
+      "title": "WorksheetSubmission",
+      "description": "Student worksheet submission (uploaded work or interactive answers) and teacher grade.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "parentUid": { "type": "string", "maxLength": 128 },
+        "worksheetId": { "type": "string", "maxLength": 20 },
+        "worksheetIndex": { "type": "number" },
+        "mode": { "type": "string", "enum": ["upload", "interactive", "offline"] },
+        "status": { "type": "string", "enum": ["submitted", "graded"] },
+        "fileName": { "type": "string", "maxLength": 120 },
+        "attachmentDataUrl": { "type": "string", "maxLength": 150000 },
+        "studentNote": { "type": "string", "maxLength": 300 },
+        "autoScore": { "type": "number" },
+        "score": { "type": "number" },
+        "stars": { "type": "number" },
+        "kerapian": { "type": "string", "enum": ["Sangat Baik", "Baik", "Perlu Bimbingan"] },
+        "ketepatan": { "type": "string", "enum": ["Sangat Baik", "Baik", "Perlu Bimbingan"] },
+        "kemandirian": { "type": "string", "enum": ["Sangat Baik", "Baik", "Perlu Bimbingan"] },
+        "teacherNote": { "type": "string", "maxLength": 400 },
+        "teacherName": { "type": "string", "maxLength": 80 },
+        "gradedByUid": { "type": "string", "maxLength": 128 },
+        "submittedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "studentId",
+        "parentUid",
+        "worksheetId",
+        "worksheetIndex",
+        "mode",
+        "status",
+        "fileName",
+        "attachmentDataUrl",
+        "studentNote",
+        "autoScore",
+        "score",
+        "stars",
+        "kerapian",
+        "ketepatan",
+        "kemandirian",
+        "teacherNote",
+        "teacherName",
+        "gradedByUid",
+        "submittedAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/school_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SchoolSettings" },
+      "description": "RUANG NSTD school settings document (main)."
+    },
+    "/teacher_invites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/TeacherInvite" },
+      "description": "Owner-managed teacher invite codes."
+    },
+    "/teachers/{teacherUid}": {
+      "schema": { "$ref": "#/entities/TeacherProfile" },
+      "description": "Verified teachers who can view students and grade submissions."
+    },
+    "/students/{studentId}": {
+      "schema": { "$ref": "#/entities/StudentProfile" },
+      "description": "Student enrollment records and sequential unlock status."
+    },
+    "/students/{studentId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/StudentPrivateContact" },
+      "description": "Isolated parent PII contact document."
+    },
+    "/submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/WorksheetSubmission" },
+      "description": "Student worksheet uploads/interactive answers and teacher grades."
+    }
+  }
+}
