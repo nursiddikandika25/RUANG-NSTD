@@ -89,8 +89,7 @@ export const WorksheetPaper: React.FC<WorksheetPaperProps> = ({
                 className="font-display text-lg font-extrabold leading-none"
                 style={{ color: level.theme.accentHex }}
               >
-                {worksheet.levelId}
-                {worksheet.sheetLetter}
+                {worksheet.levelId}-{worksheet.sheetNumber}
               </div>
             </div>
           </div>

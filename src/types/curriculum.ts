@@ -139,7 +139,8 @@ export interface WorksheetData {
   id: string;
   code: string;
   levelId: number;
-  sheetLetter: 'A' | 'B' | 'C';
+  sheetNumber: number; // 1 to 12
+  sheetLetter: string;
   title: string;
   subtitle: string;
   topic: 'Membaca & Menulis' | 'Berhitung & Angka' | 'Logika & Kreativitas' | 'Evaluasi Terpadu';
@@ -172,6 +173,11 @@ export interface AspectRating {
   ketepatan: 'Sangat Baik' | 'Baik' | 'Perlu Bimbingan';
   kemandirian: 'Sangat Baik' | 'Baik' | 'Perlu Bimbingan';
 }
+
+export type AttitudeRating =
+  | 'Berkembang Sangat Baik (BSB)'
+  | 'Berkembang Sesuai Harapan (BSH)'
+  | 'Mulai Berkembang (MB)';
 
 export interface WorksheetEvaluation {
   score: number;

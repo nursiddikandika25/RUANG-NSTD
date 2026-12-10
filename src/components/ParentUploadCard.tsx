@@ -37,7 +37,8 @@ export const ParentUploadCard: React.FC<ParentUploadCardProps> = ({
   onOpenInteractive,
   onSubmitUpload,
 }) => {
-  const isUnlocked = worksheetIndex <= student.unlockedIndex;
+  const isLevelUnlocked = worksheet.levelId <= (student.unlockedLevel || 1);
+  const isUnlocked = isLevelUnlocked && worksheetIndex <= student.unlockedIndex;
   const isGraded = submission?.status === 'graded';
   const isSubmitted = submission?.status === 'submitted';
 
@@ -94,10 +95,14 @@ export const ParentUploadCard: React.FC<ParentUploadCardProps> = ({
           <Lock className="w-5 h-5" />
         </div>
         <h4 className="font-display font-bold text-sm text-slate-800">
-          Tugas {worksheet.code} Masih Terkunci
+          {!isLevelUnlocked
+            ? `Level ${worksheet.levelId} Menunggu Raport Level ${worksheet.levelId - 1}`
+            : `Tugas ${worksheet.code} Masih Terkunci`}
         </h4>
         <p className="text-xs text-slate-600 leading-relaxed">
-          Tugas ini akan otomatis terbuka setelah tugas sebelumnya diunggah/dikerjakan dan diberi nilai oleh Guru Pembimbing.
+          {!isLevelUnlocked
+            ? `Silakan buka tab Raport Siswa, lalu tanda tangani atau unggah Raport Level ${worksheet.levelId - 1} dari Guru untuk membuka Level ${worksheet.levelId}.`
+            : 'Tugas ini akan otomatis terbuka setelah tugas sebelumnya diunggah/dikerjakan dan diberi nilai oleh Guru Pembimbing.'}
         </p>
       </div>
     );

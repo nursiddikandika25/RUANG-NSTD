@@ -151,7 +151,7 @@ service cloud.firestore {
           ])
           && data.keys().hasOnly([
             'id', 'parentUid', 'parentName', 'name', 'ageGroup',
-            'unlockedIndex', 'completedCount', 'totalScoreSum',
+            'unlockedIndex', 'unlockedLevel', 'completedCount', 'totalScoreSum',
             'certificateNumber', 'graduationDate', 'graduationPredicate',
             'createdAt', 'updatedAt'
           ])
@@ -160,9 +160,10 @@ service cloud.firestore {
           && data.parentName is string && data.parentName.size() >= 2 && data.parentName.size() <= 80
           && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
           && data.ageGroup is string && data.ageGroup.size() >= 2 && data.ageGroup.size() <= 50
-          && data.unlockedIndex is number && data.unlockedIndex >= 0 && data.unlockedIndex <= 18
-          && data.completedCount is number && data.completedCount >= 0 && data.completedCount <= 18
-          && data.totalScoreSum is number && data.totalScoreSum >= 0 && data.totalScoreSum <= 1800
+          && data.unlockedIndex is number && data.unlockedIndex >= 0 && data.unlockedIndex <= 72
+          && (!('unlockedLevel' in data) || (data.unlockedLevel is number && data.unlockedLevel >= 1 && data.unlockedLevel <= 6))
+          && data.completedCount is number && data.completedCount >= 0 && data.completedCount <= 72
+          && data.totalScoreSum is number && data.totalScoreSum >= 0 && data.totalScoreSum <= 7200
           && data.certificateNumber is string && data.certificateNumber.size() <= 40
           && data.graduationDate is string && data.graduationDate.size() <= 20
           && data.graduationPredicate is string && data.graduationPredicate.size() <= 100
@@ -181,6 +182,7 @@ service cloud.firestore {
         && incoming().id == studentId
         && incoming().parentUid == request.auth.uid
         && incoming().unlockedIndex == 0
+        && (!('unlockedLevel' in incoming()) || incoming().unlockedLevel == 1)
         && incoming().completedCount == 0
         && incoming().totalScoreSum == 0
         && incoming().createdAt == request.time
@@ -198,9 +200,26 @@ service cloud.firestore {
             && existing().parentUid == request.auth.uid
             && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'ageGroup', 'updatedAt'])
           ) || (
+            isSignedIn()
+            && existing().parentUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['unlockedLevel', 'unlockedIndex', 'updatedAt'])
+            && 'unlockedLevel' in incoming()
+            && incoming().unlockedLevel is number
+            && incoming().unlockedLevel >= 2
+            && incoming().unlockedLevel <= 6
+            && (
+              (!('unlockedLevel' in existing()) && incoming().unlockedLevel == 2)
+              || ('unlockedLevel' in existing() && incoming().unlockedLevel == existing().unlockedLevel + 1)
+            )
+            && incoming().unlockedIndex >= existing().unlockedIndex
+            && incoming().unlockedIndex <= incoming().unlockedLevel * 12
+            && existsAfter(/databases/$(database)/documents/level_reports/$(studentId + '_L' + string(incoming().unlockedLevel - 1)))
+            && getAfter(/databases/$(database)/documents/level_reports/$(studentId + '_L' + string(incoming().unlockedLevel - 1))).data.status == 'signed_uploaded'
+            && getAfter(/databases/$(database)/documents/level_reports/$(studentId + '_L' + string(incoming().unlockedLevel - 1))).data.parentUid == request.auth.uid
+          ) || (
             isStaff()
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'unlockedIndex', 'completedCount', 'totalScoreSum',
+              'unlockedIndex', 'unlockedLevel', 'completedCount', 'totalScoreSum',
               'certificateNumber', 'graduationDate', 'graduationPredicate', 'updatedAt'
             ])
           )
@@ -278,7 +297,7 @@ service cloud.firestore {
           && isValidId(data.studentId)
           && data.parentUid is string && data.parentUid.size() > 0 && data.parentUid.size() <= 128
           && data.worksheetId is string && data.worksheetId.size() >= 3 && data.worksheetId.size() <= 20
-          && data.worksheetIndex is number && data.worksheetIndex >= 0 && data.worksheetIndex <= 17
+          && data.worksheetIndex is number && data.worksheetIndex >= 0 && data.worksheetIndex <= 71
           && data.mode is string && data.mode in ['upload', 'interactive', 'offline']
           && data.status is string && data.status in ['submitted', 'graded']
           && data.fileName is string && data.fileName.size() <= 120
@@ -316,6 +335,10 @@ service cloud.firestore {
             && incoming().gradedByUid == ''
             && get(/databases/$(database)/documents/students/$(incoming().studentId)).data.parentUid == request.auth.uid
             && incoming().worksheetIndex <= get(/databases/$(database)/documents/students/$(incoming().studentId)).data.unlockedIndex
+            && (
+              (!('unlockedLevel' in get(/databases/$(database)/documents/students/$(incoming().studentId)).data) && incoming().worksheetIndex < 12)
+              || ('unlockedLevel' in get(/databases/$(database)/documents/students/$(incoming().studentId)).data && incoming().worksheetIndex < get(/databases/$(database)/documents/students/$(incoming().studentId)).data.unlockedLevel * 12)
+            )
           ) || (
             isStaff()
             && incoming().status == 'graded'
@@ -354,6 +377,113 @@ service cloud.firestore {
         );
 
       allow delete: if isOwner() && isValidLongId(submissionId);
+    }
+
+    // Per-level student report cards & signed parent uploads
+    match /level_reports/{reportId} {
+      function isValidReportId(id) {
+        return id is string && id.size() > 0 && id.size() <= 160 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      }
+
+      function isValidAttitude(val) {
+        return val is string && val in ['BSB', 'BSH', 'MB'];
+      }
+
+      function isValidLevelReport(data) {
+        return data.keys().hasAll([
+            'id', 'studentId', 'parentUid', 'levelId', 'status',
+            'readingScore', 'mathScore', 'logicScore', 'motorikScore', 'averageScore',
+            'attitudeDiscipline', 'attitudeSocial', 'attitudeConfidence',
+            'attendancePresent', 'attendanceExcused',
+            'promotionDecision', 'teacherNote', 'teacherName', 'issuedByUid', 'issuedDate',
+            'signedFileName', 'signedAttachmentDataUrl', 'parentSignedName', 'parentNote', 'signedAt',
+            'createdAt', 'updatedAt'
+          ])
+          && data.keys().hasOnly([
+            'id', 'studentId', 'parentUid', 'levelId', 'status',
+            'readingScore', 'mathScore', 'logicScore', 'motorikScore', 'averageScore',
+            'attitudeDiscipline', 'attitudeSocial', 'attitudeConfidence',
+            'attendancePresent', 'attendanceExcused',
+            'promotionDecision', 'teacherNote', 'teacherName', 'issuedByUid', 'issuedDate',
+            'signedFileName', 'signedAttachmentDataUrl', 'parentSignedName', 'parentNote', 'signedAt',
+            'createdAt', 'updatedAt'
+          ])
+          && isValidReportId(data.id)
+          && isValidId(data.studentId)
+          && data.parentUid is string && data.parentUid.size() > 0 && data.parentUid.size() <= 128
+          && data.levelId is number && data.levelId >= 1 && data.levelId <= 6
+          && data.status is string && data.status in ['issued', 'signed_uploaded']
+          && data.readingScore is number && data.readingScore >= 0 && data.readingScore <= 100
+          && data.mathScore is number && data.mathScore >= 0 && data.mathScore <= 100
+          && data.logicScore is number && data.logicScore >= 0 && data.logicScore <= 100
+          && data.motorikScore is number && data.motorikScore >= 0 && data.motorikScore <= 100
+          && data.averageScore is number && data.averageScore >= 0 && data.averageScore <= 100
+          && isValidAttitude(data.attitudeDiscipline)
+          && isValidAttitude(data.attitudeSocial)
+          && isValidAttitude(data.attitudeConfidence)
+          && data.attendancePresent is number && data.attendancePresent >= 0 && data.attendancePresent <= 100
+          && data.attendanceExcused is number && data.attendanceExcused >= 0 && data.attendanceExcused <= 100
+          && data.promotionDecision is string && data.promotionDecision.size() >= 2 && data.promotionDecision.size() <= 100
+          && data.teacherNote is string && data.teacherNote.size() <= 600
+          && data.teacherName is string && data.teacherName.size() >= 2 && data.teacherName.size() <= 80
+          && data.issuedByUid is string && data.issuedByUid.size() > 0 && data.issuedByUid.size() <= 128
+          && data.issuedDate is string && data.issuedDate.size() <= 20
+          && data.signedFileName is string && data.signedFileName.size() <= 120
+          && data.signedAttachmentDataUrl is string && data.signedAttachmentDataUrl.size() <= 150000
+          && data.parentSignedName is string && data.parentSignedName.size() <= 80
+          && data.parentNote is string && data.parentNote.size() <= 300
+          && data.signedAt is string && data.signedAt.size() <= 20
+          && data.createdAt is timestamp
+          && data.updatedAt is timestamp;
+      }
+
+      allow get: if isValidReportId(reportId) && (
+        isStaff() || (isSignedIn() && existing().parentUid == request.auth.uid)
+      );
+      allow list: if isStaff() || (isSignedIn() && resource.data.parentUid == request.auth.uid);
+
+      allow create: if isStaff()
+        && isValidReportId(reportId)
+        && isValidLevelReport(incoming())
+        && incoming().id == reportId
+        && reportId == incoming().studentId + '_L' + string(incoming().levelId)
+        && exists(/databases/$(database)/documents/students/$(incoming().studentId))
+        && incoming().parentUid == get(/databases/$(database)/documents/students/$(incoming().studentId)).data.parentUid
+        && incoming().issuedByUid == request.auth.uid
+        && incoming().status == 'issued'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidReportId(reportId)
+        && isValidLevelReport(incoming())
+        && incoming().id == existing().id
+        && incoming().studentId == existing().studentId
+        && incoming().parentUid == existing().parentUid
+        && incoming().levelId == existing().levelId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isStaff()
+            && incoming().issuedByUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'readingScore', 'mathScore', 'logicScore', 'motorikScore', 'averageScore',
+              'attitudeDiscipline', 'attitudeSocial', 'attitudeConfidence',
+              'attendancePresent', 'attendanceExcused',
+              'promotionDecision', 'teacherNote', 'teacherName', 'issuedByUid', 'issuedDate', 'updatedAt'
+            ])
+          ) || (
+            existing().parentUid == request.auth.uid
+            && incoming().status == 'signed_uploaded'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'signedFileName', 'signedAttachmentDataUrl', 'parentSignedName', 'parentNote', 'signedAt', 'updatedAt'
+            ])
+            && (incoming().signedAttachmentDataUrl.size() > 0 || incoming().parentSignedName.size() >= 2)
+          )
+        );
+
+      allow delete: if isOwner() && isValidReportId(reportId);
     }
   }
 }

@@ -29,6 +29,7 @@ import {
 import { auth, googleProvider, OWNER_EMAIL } from './lib/firebase';
 import {
   activateTeacherWithCode,
+  CloudLevelReport,
   CloudSchoolSettings,
   CloudStudent,
   CloudSubmission,
@@ -39,8 +40,10 @@ import {
   enrollNewStudent,
   fetchTeacherProfile,
   gradeSubmissionAndUnlockNext,
+  saveLevelReport,
   saveSchoolSettings,
   submitStudentWorksheet,
+  subscribeLevelReportsForRole,
   subscribeOwnerInvites,
   subscribeOwnerTeachers,
   subscribeSchoolSettings,
@@ -49,6 +52,7 @@ import {
   toggleTeacherActive,
   toggleTeacherInviteActive,
   updateStudentCertificateMeta,
+  uploadSignedLevelReportAndUnlockNext,
 } from './lib/firestoreService';
 import { LEVELS, WORKSHEETS, getLevelById, getWorksheetsByLevel } from './data/curriculum';
 import { ASSETS } from './data/defaultState';
@@ -61,8 +65,9 @@ import { AuthGate, PortalChoice } from './components/AuthGate';
 import { OwnerPanel } from './components/OwnerPanel';
 import { TeacherQueuePanel } from './components/TeacherQueuePanel';
 import { ParentUploadCard } from './components/ParentUploadCard';
+import { ReportCardView } from './components/ReportCardView';
 
-type AppTab = 'curriculum' | 'worksheets' | 'practice' | 'grading' | 'owner' | 'certificate';
+type AppTab = 'curriculum' | 'worksheets' | 'practice' | 'grading' | 'raport' | 'owner' | 'certificate';
 type PrintScope = 'single' | 'level' | 'all';
 type UserRole = 'owner' | 'teacher' | 'parent' | 'guest';
 
@@ -126,6 +131,7 @@ export default function App() {
   const [schoolSettings, setSchoolSettings] = useState<CloudSchoolSettings>(DEFAULT_SETTINGS);
   const [students, setStudents] = useState<CloudStudent[]>([]);
   const [submissions, setSubmissions] = useState<CloudSubmission[]>([]);
+  const [levelReports, setLevelReports] = useState<CloudLevelReport[]>([]);
   const [invites, setInvites] = useState<CloudTeacherInvite[]>([]);
   const [teachersList, setTeachersList] = useState<CloudTeacherProfile[]>([]);
   const [loadingData, setLoadingData] = useState(false);
@@ -175,6 +181,7 @@ export default function App() {
         setTeacherProfile(null);
         setStudents([]);
         setSubmissions([]);
+        setLevelReports([]);
         setInvites([]);
         setTeachersList([]);
         setSelectedStudentId('');
@@ -204,7 +211,7 @@ export default function App() {
 
   const uid = user?.uid || '';
 
-  // Real-time listeners for students & submissions (gated on authReady && uid)
+  // Real-time listeners for students, submissions & level reports (gated on authReady && uid)
   useEffect(() => {
     if (!authReady || !uid) {
       setLoadingData(false);
@@ -232,9 +239,14 @@ export default function App() {
       setSubmissions(subList);
     });
 
+    const unsubReports = subscribeLevelReportsForRole(isStaff, uid, (repList) => {
+      setLevelReports(repList);
+    });
+
     return () => {
       unsubStudents();
       unsubSubmissions();
+      unsubReports();
     };
   }, [authReady, uid, isStaff]);
 
@@ -644,9 +656,14 @@ export default function App() {
   }
 
   const pendingGradingCount = submissions.filter((s) => s.status === 'submitted').length;
+  const studentUnlockedLevel = activeCloudStudent?.unlockedLevel || 1;
+  const isLevelUnlockedForStudent =
+    isStaff || selectedWorksheet.levelId <= studentUnlockedLevel;
   const isParentWorksheetUnlocked =
     isStaff ||
-    (activeCloudStudent ? selectedWorksheetIndex <= activeCloudStudent.unlockedIndex : false);
+    (activeCloudStudent
+      ? isLevelUnlockedForStudent && selectedWorksheetIndex <= activeCloudStudent.unlockedIndex
+      : false);
 
   const isStudentGraduated =
     activeCloudStudent !== null && activeCloudStudent.completedCount >= WORKSHEETS.length;
@@ -655,7 +672,7 @@ export default function App() {
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
       {/* TOP BAR CONTRACT: 3 Zones, 1 Row, Single-Line Controls */}
       <header className="no-print sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-slate-200">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-6">
           <a
             href="#top"
             onClick={(e) => {
@@ -667,7 +684,7 @@ export default function App() {
             {schoolSettings.centerName}
           </a>
 
-          <nav className="hidden md:flex items-center gap-6 text-sm font-semibold text-slate-600">
+          <nav className="hidden md:flex items-center gap-5 text-sm font-semibold text-slate-600">
             <button
               type="button"
               onClick={() => setActiveTab('curriculum')}
@@ -716,6 +733,17 @@ export default function App() {
                 Nilai Tugas ({pendingGradingCount})
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => setActiveTab('raport')}
+              className={`whitespace-nowrap shrink-0 pb-0.5 transition-colors border-b-2 ${
+                activeTab === 'raport'
+                  ? 'text-sky-700 border-sky-600'
+                  : 'border-transparent hover:text-slate-900'
+              }`}
+            >
+              Raport Siswa
+            </button>
             {isOwner && (
               <button
                 type="button"
@@ -753,7 +781,7 @@ export default function App() {
                 }}
                 className="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-2 whitespace-nowrap shrink-0"
               >
-                <Printer className="w-4 h-4" /> Cetak Semua Level
+                <Printer className="w-4 h-4" /> Cetak 72 Soal
               </button>
             ) : (
               <button
@@ -809,6 +837,15 @@ export default function App() {
               Nilai ({pendingGradingCount})
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => setActiveTab('raport')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 ${
+              activeTab === 'raport' ? 'bg-sky-600 text-white' : 'text-slate-600'
+            }`}
+          >
+            Raport
+          </button>
           {isOwner && (
             <button
               type="button"
@@ -1017,8 +1054,10 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => {
+                        const maxIdxByLevel = studentUnlockedLevel * 12 - 1;
                         const targetIdx = Math.min(
                           WORKSHEETS.length - 1,
+                          maxIdxByLevel,
                           activeCloudStudent?.unlockedIndex ?? 0
                         );
                         const ws = WORKSHEETS[targetIdx];
@@ -1050,13 +1089,19 @@ export default function App() {
               </div>
             </div>
 
-            {/* 6 Levels Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            {/* 6 Levels Grid (12 Soal per Level + Raport Gate) */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
               {LEVELS.map((lvl) => {
                 const sheets = getWorksheetsByLevel(lvl.id);
                 const doneCount = sheets.filter(
                   (s) => activeEvaluationsMap[s.id]?.completed
                 ).length;
+                const levelUnlocked = isStaff || lvl.id <= studentUnlockedLevel;
+                const rep = activeCloudStudent
+                  ? levelReports.find(
+                      (r) => r.studentId === activeCloudStudent.id && r.levelId === lvl.id
+                    )
+                  : undefined;
 
                 return (
                   <div
@@ -1072,34 +1117,51 @@ export default function App() {
                         <div>
                           <div className="text-xs font-semibold opacity-90">
                             Usia {lvl.ageRange} · {doneCount}/{sheets.length} Dinilai
+                            {!levelUnlocked ? ' · Terkunci (Butuh Raport Bertandatangan)' : ''}
                           </div>
                           <h3 className="font-display text-lg font-extrabold">{lvl.name}</h3>
                         </div>
-                        {isStaff && (
+                        <div className="flex items-center gap-1.5">
                           <button
                             type="button"
                             onClick={() => {
-                              handleSelectLevel(lvl.id);
-                              setPrintScope('level');
-                              setActiveTab('worksheets');
-                              setTimeout(() => window.print(), 150);
+                              setSelectedLevelId(lvl.id);
+                              setActiveTab('raport');
                             }}
-                            className="px-3 py-1.5 rounded-lg bg-white/20 hover:bg-white/30 text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
+                            className="px-2.5 py-1.5 rounded-lg bg-white/20 hover:bg-white/30 text-white text-xs font-bold whitespace-nowrap"
                           >
-                            <Printer className="w-3.5 h-3.5" /> Cetak Level
+                            {rep?.status === 'signed_uploaded'
+                              ? 'Raport Sah'
+                              : rep
+                              ? 'Tanda Tangan Raport'
+                              : `Raport Lv.${lvl.id}`}
                           </button>
-                        )}
+                          {isStaff && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                handleSelectLevel(lvl.id);
+                                setPrintScope('level');
+                                setActiveTab('worksheets');
+                                setTimeout(() => window.print(), 150);
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg bg-white/20 hover:bg-white/30 text-white text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap"
+                            >
+                              <Printer className="w-3.5 h-3.5" /> Cetak 12
+                            </button>
+                          )}
+                        </div>
                       </div>
 
-                      <div className="p-5 space-y-3">
+                      <div className="p-4 sm:p-5 space-y-3">
                         <p className="text-xs text-slate-600">{lvl.description}</p>
-                        <div className="space-y-2">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                           {sheets.map((ws) => {
                             const globalIdx = WORKSHEETS.findIndex((w) => w.id === ws.id);
                             const unlocked =
                               isStaff ||
                               (activeCloudStudent
-                                ? globalIdx <= activeCloudStudent.unlockedIndex
+                                ? levelUnlocked && globalIdx <= activeCloudStudent.unlockedIndex
                                 : false);
                             const sub = activeStudentSubmissions.find(
                               (s) => s.worksheetId === ws.id
@@ -1110,36 +1172,36 @@ export default function App() {
                             return (
                               <div
                                 key={ws.id}
-                                className={`rounded-xl border p-3 flex items-center justify-between gap-3 ${
+                                className={`rounded-xl border p-2.5 flex items-center justify-between gap-2 ${
                                   unlocked
                                     ? 'border-slate-200 bg-slate-50/70'
                                     : 'border-slate-200 bg-slate-100/80 opacity-75'
                                 }`}
                               >
                                 <div className="min-w-0">
-                                  <div className="flex items-center gap-2 text-xs text-slate-500">
+                                  <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
                                     <span className="font-mono-num font-bold text-slate-700">
-                                      {ws.code}
+                                      #{ws.sheetNumber}
                                     </span>
                                     <span>·</span>
                                     {isGraded ? (
                                       <span className="text-emerald-700 font-bold inline-flex items-center gap-0.5">
                                         <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
-                                        Nilai {sub?.score}
+                                        {sub?.score}
                                       </span>
                                     ) : isPending ? (
-                                      <span className="text-amber-700 font-bold inline-flex items-center gap-1">
-                                        <Clock className="w-3 h-3" /> Menunggu Guru
+                                      <span className="text-amber-700 font-bold inline-flex items-center gap-0.5">
+                                        <Clock className="w-3 h-3" /> Menunggu
                                       </span>
                                     ) : unlocked ? (
                                       <span className="text-sky-700 font-bold">Terbuka</span>
                                     ) : (
-                                      <span className="text-slate-500 font-bold inline-flex items-center gap-1">
+                                      <span className="text-slate-500 font-bold inline-flex items-center gap-0.5">
                                         <Lock className="w-3 h-3" /> Terkunci
                                       </span>
                                     )}
                                   </div>
-                                  <div className="text-sm font-bold text-slate-900 truncate mt-0.5">
+                                  <div className="text-xs font-bold text-slate-900 truncate mt-0.5">
                                     {ws.title}
                                   </div>
                                 </div>
@@ -1154,15 +1216,13 @@ export default function App() {
                                         setPrintScope('single');
                                         setActiveTab('worksheets');
                                       }}
-                                      className="px-3 py-1.5 rounded-lg text-xs font-bold text-white whitespace-nowrap"
+                                      className="px-2.5 py-1 rounded-lg text-[11px] font-bold text-white whitespace-nowrap"
                                       style={{ backgroundColor: lvl.theme.accentHex }}
                                     >
-                                      {isStaff ? 'Buka & Nilai' : 'Buka Tugas'}
+                                      {isStaff ? 'Nilai' : 'Buka'}
                                     </button>
                                   ) : (
-                                    <span className="px-3 py-1.5 rounded-lg bg-slate-200 text-slate-500 text-xs font-bold inline-flex items-center gap-1">
-                                      <Lock className="w-3 h-3" /> Terkunci
-                                    </span>
+                                    <Lock className="w-3.5 h-3.5 text-slate-400 mr-1" />
                                   )}
                                 </div>
                               </div>
@@ -1188,7 +1248,7 @@ export default function App() {
                     Lembar Soal Titik-Titik Siap Cetak · {schoolSettings.centerName}
                   </h2>
                   <p className="text-xs text-slate-600">
-                    Huruf & angka menebalkan menggunakan titik-titik kecil rapi, lengkap dengan kolom penilaian & nama guru.
+                    12 lembar soal per level (72 soal lengkap), huruf &amp; angka titik-titik kecil, serta kolom nilai guru.
                   </p>
                 </div>
 
@@ -1212,80 +1272,90 @@ export default function App() {
                       {printScope === 'single'
                         ? 'Cetak 1 Lembar'
                         : printScope === 'level'
-                        ? `Cetak Level ${selectedLevelId} (3 Hal)`
-                        : 'Cetak Semua (18 Hal)'}
+                        ? `Cetak Level ${selectedLevelId} (12 Hal)`
+                        : 'Cetak Semua (72 Hal)'}
                     </button>
                   </div>
                 )}
               </div>
 
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 pt-3 border-t border-slate-100 items-center">
-                <div className="lg:col-span-6 flex items-center gap-1.5 flex-wrap">
-                  {LEVELS.map((lvl) => (
-                    <button
-                      key={lvl.id}
-                      type="button"
-                      onClick={() => handleSelectLevel(lvl.id)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap ${
-                        lvl.id === selectedLevelId
-                          ? 'text-white'
-                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                      }`}
-                      style={
-                        lvl.id === selectedLevelId
-                          ? { backgroundColor: lvl.theme.accentHex }
-                          : undefined
-                      }
-                    >
-                      Level {lvl.id}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="lg:col-span-3 flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl">
-                  {levelWorksheets.map((ws) => (
-                    <button
-                      key={ws.id}
-                      type="button"
-                      onClick={() => {
-                        setSelectedWorksheetId(ws.id);
-                        setPrintScope('single');
-                      }}
-                      className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-bold whitespace-nowrap ${
-                        selectedWorksheetId === ws.id && printScope === 'single'
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-600'
-                      }`}
-                    >
-                      Lembar {ws.sheetLetter}
-                    </button>
-                  ))}
-                </div>
-
-                {isStaff && (
-                  <div className="lg:col-span-3 flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
-                    {(
-                      [
-                        ['single', '1 Hal'],
-                        ['level', '1 Level'],
-                        ['all', 'Semua (18)'],
-                      ] as const
-                    ).map(([scope, label]) => (
+              <div className="space-y-3 pt-3 border-t border-slate-100">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {LEVELS.map((lvl) => (
                       <button
-                        key={scope}
+                        key={lvl.id}
                         type="button"
-                        onClick={() => setPrintScope(scope)}
-                        className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-bold whitespace-nowrap ${
-                          printScope === scope
-                            ? 'bg-slate-900 text-white'
-                            : 'text-slate-600'
+                        onClick={() => handleSelectLevel(lvl.id)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap ${
+                          lvl.id === selectedLevelId
+                            ? 'text-white'
+                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                         }`}
+                        style={
+                          lvl.id === selectedLevelId
+                            ? { backgroundColor: lvl.theme.accentHex }
+                            : undefined
+                        }
                       >
-                        {label}
+                        Level {lvl.id}
                       </button>
                     ))}
                   </div>
-                )}
+
+                  {isStaff && (
+                    <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
+                      {(
+                        [
+                          ['single', '1 Hal'],
+                          ['level', '1 Level (12)'],
+                          ['all', 'Semua (72)'],
+                        ] as const
+                      ).map(([scope, label]) => (
+                        <button
+                          key={scope}
+                          type="button"
+                          onClick={() => setPrintScope(scope)}
+                          className={`py-1.5 px-2.5 rounded-lg text-xs font-bold whitespace-nowrap ${
+                            printScope === scope
+                              ? 'bg-slate-900 text-white'
+                              : 'text-slate-600'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* 12-Sheet Selector Grid */}
+                <div className="grid grid-cols-6 sm:grid-cols-12 gap-1.5 bg-slate-100 p-1.5 rounded-xl">
+                  {levelWorksheets.map((ws) => {
+                    const isGraded = activeEvaluationsMap[ws.id]?.completed;
+                    const isActive = selectedWorksheetId === ws.id && printScope === 'single';
+                    return (
+                      <button
+                        key={ws.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedWorksheetId(ws.id);
+                          setPrintScope('single');
+                        }}
+                        className={`py-1.5 px-1 rounded-lg text-xs font-bold font-mono-num whitespace-nowrap flex items-center justify-center gap-1 ${
+                          isActive
+                            ? 'bg-white text-slate-900 shadow-xs ring-2 ring-sky-500'
+                            : isGraded
+                            ? 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                            : 'text-slate-600 hover:bg-white/70'
+                        }`}
+                      >
+                        <span>{ws.sheetNumber}</span>
+                        {isGraded && <CheckCircle2 className="w-3 h-3 text-emerald-600" />}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
 
@@ -1295,25 +1365,44 @@ export default function App() {
                   <Lock className="w-7 h-7" />
                 </div>
                 <h3 className="font-display text-xl font-extrabold text-slate-900">
-                  Lembar Soal {selectedWorksheet.code} Belum Terbuka
+                  {!isLevelUnlockedForStudent
+                    ? `Level ${selectedWorksheet.levelId} Menunggu Raport Bertandatangan`
+                    : `Lembar Soal ${selectedWorksheet.code} Belum Terbuka`}
                 </h3>
                 <p className="text-sm text-slate-600">
-                  Ananda {activeCloudStudent.name} perlu menyelesaikan atau mengunggah tugas sebelumnya dan mendapatkan penilaian dari Guru Pembimbing terlebih dahulu.
+                  {!isLevelUnlockedForStudent
+                    ? `Untuk melanjutkan ke Level ${selectedWorksheet.levelId}, Guru perlu menerbitkan Raport Level ${
+                        selectedWorksheet.levelId - 1
+                      } dan Orang Tua/Wali Murid wajib menandatangani atau mengunggah raport tersebut.`
+                    : `Ananda ${activeCloudStudent.name} perlu menyelesaikan atau mengunggah tugas sebelumnya dan mendapatkan penilaian dari Guru Pembimbing terlebih dahulu.`}
                 </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const target =
-                      WORKSHEETS[
-                        Math.min(WORKSHEETS.length - 1, activeCloudStudent.unlockedIndex)
-                      ];
-                    setSelectedLevelId(target.levelId);
-                    setSelectedWorksheetId(target.id);
-                  }}
-                  className="px-5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-sm font-bold"
-                >
-                  Buka Tugas yang Sedang Aktif
-                </button>
+                {!isLevelUnlockedForStudent ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedLevelId(Math.max(1, selectedWorksheet.levelId - 1));
+                      setActiveTab('raport');
+                    }}
+                    className="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-sm font-bold"
+                  >
+                    Buka Raport Level {selectedWorksheet.levelId - 1} untuk Tanda Tangan
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target =
+                        WORKSHEETS[
+                          Math.min(WORKSHEETS.length - 1, activeCloudStudent.unlockedIndex)
+                        ];
+                      setSelectedLevelId(target.levelId);
+                      setSelectedWorksheetId(target.id);
+                    }}
+                    className="px-5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-sm font-bold"
+                  >
+                    Buka Tugas yang Sedang Aktif
+                  </button>
+                )}
               </div>
             ) : (
               <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
@@ -1364,7 +1453,7 @@ export default function App() {
         {/* TAB 3: LATIHAN ANAK INTERAKTIF */}
         {activeTab === 'practice' && (
           <div className="no-print space-y-5">
-            <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
               <div className="flex items-center gap-1.5 flex-wrap">
                 {LEVELS.map((lvl) => (
                   <button
@@ -1386,19 +1475,19 @@ export default function App() {
                   </button>
                 ))}
               </div>
-              <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl">
+              <div className="grid grid-cols-6 sm:grid-cols-12 gap-1.5 bg-slate-100 p-1.5 rounded-xl">
                 {levelWorksheets.map((ws) => (
                   <button
                     key={ws.id}
                     type="button"
                     onClick={() => setSelectedWorksheetId(ws.id)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap ${
+                    className={`py-1.5 px-1 rounded-lg text-xs font-bold font-mono-num whitespace-nowrap ${
                       selectedWorksheetId === ws.id
-                        ? 'bg-white text-slate-900 shadow-xs'
+                        ? 'bg-white text-slate-900 shadow-xs ring-2 ring-sky-500'
                         : 'text-slate-600'
                     }`}
                   >
-                    Lembar {ws.sheetLetter}
+                    Soal {ws.sheetNumber}
                   </button>
                 ))}
               </div>
@@ -1408,11 +1497,29 @@ export default function App() {
               <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-3 max-w-xl mx-auto">
                 <Lock className="w-8 h-8 text-slate-400 mx-auto" />
                 <h3 className="font-display text-lg font-extrabold text-slate-900">
-                  Latihan {selectedWorksheet.code} Masih Terkunci
+                  {!isLevelUnlockedForStudent
+                    ? `Level ${selectedWorksheet.levelId} Menunggu Raport Bertandatangan`
+                    : `Latihan ${selectedWorksheet.code} Masih Terkunci`}
                 </h3>
                 <p className="text-sm text-slate-600">
-                  Selesaikan tugas sebelumnya dan tunggu nilai dari Guru Pembimbing untuk membuka latihan ini.
+                  {!isLevelUnlockedForStudent
+                    ? `Unggah tanda tangan Wali Murid pada Raport Level ${
+                        selectedWorksheet.levelId - 1
+                      } untuk membuka Level ${selectedWorksheet.levelId}.`
+                    : 'Selesaikan tugas sebelumnya dan tunggu nilai dari Guru Pembimbing untuk membuka latihan ini.'}
                 </p>
+                {!isLevelUnlockedForStudent && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedLevelId(Math.max(1, selectedWorksheet.levelId - 1));
+                      setActiveTab('raport');
+                    }}
+                    className="px-4 py-2 rounded-xl bg-amber-500 text-white text-xs font-bold"
+                  >
+                    Buka Raport Level {selectedWorksheet.levelId - 1}
+                  </button>
+                )}
               </div>
             ) : (
               <InteractivePractice
@@ -1444,7 +1551,35 @@ export default function App() {
           />
         )}
 
-        {/* TAB 5: KELOLA SEKOLAH (KHUSUS OWNER) */}
+        {/* TAB 5: RAPORT SISWA PER LEVEL */}
+        {activeTab === 'raport' && (
+          <ReportCardView
+            student={activeCloudStudent}
+            submissions={submissions}
+            reports={levelReports}
+            settings={centerSettingsAdapter}
+            isStaff={isStaff}
+            teacherDisplayName={activeTeacherDisplayName}
+            selectedLevelId={selectedLevelId}
+            onSelectLevelId={setSelectedLevelId}
+            onSaveReport={async (params) => {
+              await saveLevelReport(params);
+              setToastMsg(`Raport Level ${params.levelId} berhasil diterbitkan!`);
+              setTimeout(() => setToastMsg(''), 3500);
+            }}
+            onUploadSignedReport={async (params) => {
+              await uploadSignedLevelReportAndUnlockNext(params);
+              setToastMsg(
+                params.report.levelId < 6
+                  ? `Raport bertandatangan tersimpan! Level ${params.report.levelId + 1} kini terbuka.`
+                  : 'Pengesahan Raport Level 6 tersimpan!'
+              );
+              setTimeout(() => setToastMsg(''), 4000);
+            }}
+          />
+        )}
+
+        {/* TAB 6: KELOLA SEKOLAH (KHUSUS OWNER) */}
         {activeTab === 'owner' && isOwner && (
           <OwnerPanel
             schoolSettings={schoolSettings}
@@ -1477,7 +1612,7 @@ export default function App() {
           />
         )}
 
-        {/* TAB 6: SERTIFIKAT KELULUSAN */}
+        {/* TAB 7: SERTIFIKAT KELULUSAN */}
         {activeTab === 'certificate' && (
           <>
             {!isStaff && !isStudentGraduated && activeCloudStudent ? (
@@ -1489,7 +1624,7 @@ export default function App() {
                   Sertifikat Kelulusan Menanti {activeCloudStudent.name}
                 </h2>
                 <p className="text-sm text-slate-600 leading-relaxed">
-                  Selesaikan seluruh 18 lembar tugas dari Level 1 hingga Level 6 dan tunggu penilaian Guru Pembimbing. Saat ini Ananda telah menyelesaikan{' '}
+                  Selesaikan seluruh {WORKSHEETS.length} lembar tugas dari Level 1 hingga Level 6 dan tunggu penilaian Guru Pembimbing. Saat ini Ananda telah menyelesaikan{' '}
                   <strong className="font-mono-num text-sky-700">
                     {activeCloudStudent.completedCount} dari {WORKSHEETS.length} tugas
                   </strong>

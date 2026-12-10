@@ -52,6 +52,7 @@
         "name": { "type": "string", "maxLength": 80 },
         "ageGroup": { "type": "string", "maxLength": 50 },
         "unlockedIndex": { "type": "number" },
+        "unlockedLevel": { "type": "number" },
         "completedCount": { "type": "number" },
         "totalScoreSum": { "type": "number" },
         "certificateNumber": { "type": "string", "maxLength": 40 },
@@ -89,7 +90,7 @@
     },
     "WorksheetSubmission": {
       "title": "WorksheetSubmission",
-      "description": "Student worksheet submission (uploaded work or interactive answers) and teacher grade.",
+      "description": "Student worksheet submission (uploaded work or interactive answers) and teacher grade (72 total worksheets across 6 levels).",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -137,6 +138,69 @@
         "submittedAt",
         "updatedAt"
       ]
+    },
+    "LevelReport": {
+      "title": "LevelReport",
+      "description": "Teacher-issued level report card with domain scores, attitude, attendance, and parent signed upload gate to unlock the next level.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "parentUid": { "type": "string", "maxLength": 128 },
+        "levelId": { "type": "number" },
+        "status": { "type": "string", "enum": ["issued", "signed_uploaded"] },
+        "readingScore": { "type": "number" },
+        "mathScore": { "type": "number" },
+        "logicScore": { "type": "number" },
+        "motorikScore": { "type": "number" },
+        "averageScore": { "type": "number" },
+        "attitudeDiscipline": { "type": "string", "enum": ["BSB", "BSH", "MB"] },
+        "attitudeSocial": { "type": "string", "enum": ["BSB", "BSH", "MB"] },
+        "attitudeConfidence": { "type": "string", "enum": ["BSB", "BSH", "MB"] },
+        "attendancePresent": { "type": "number" },
+        "attendanceExcused": { "type": "number" },
+        "promotionDecision": { "type": "string", "maxLength": 100 },
+        "teacherNote": { "type": "string", "maxLength": 600 },
+        "teacherName": { "type": "string", "maxLength": 80 },
+        "issuedByUid": { "type": "string", "maxLength": 128 },
+        "issuedDate": { "type": "string", "maxLength": 20 },
+        "signedFileName": { "type": "string", "maxLength": 120 },
+        "signedAttachmentDataUrl": { "type": "string", "maxLength": 150000 },
+        "parentSignedName": { "type": "string", "maxLength": 80 },
+        "parentNote": { "type": "string", "maxLength": 300 },
+        "signedAt": { "type": "string", "maxLength": 20 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "studentId",
+        "parentUid",
+        "levelId",
+        "status",
+        "readingScore",
+        "mathScore",
+        "logicScore",
+        "motorikScore",
+        "averageScore",
+        "attitudeDiscipline",
+        "attitudeSocial",
+        "attitudeConfidence",
+        "attendancePresent",
+        "attendanceExcused",
+        "promotionDecision",
+        "teacherNote",
+        "teacherName",
+        "issuedByUid",
+        "issuedDate",
+        "signedFileName",
+        "signedAttachmentDataUrl",
+        "parentSignedName",
+        "parentNote",
+        "signedAt",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -163,6 +227,10 @@
     "/submissions/{submissionId}": {
       "schema": { "$ref": "#/entities/WorksheetSubmission" },
       "description": "Student worksheet uploads/interactive answers and teacher grades."
+    },
+    "/level_reports/{reportId}": {
+      "schema": { "$ref": "#/entities/LevelReport" },
+      "description": "Official per-level student report cards and signed parent uploads."
     }
   }
 }

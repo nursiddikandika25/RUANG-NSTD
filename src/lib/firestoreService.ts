@@ -48,7 +48,8 @@ export interface CloudStudent {
   parentName: string;
   name: string;
   ageGroup: string;
-  unlockedIndex: number; // 0..18
+  unlockedIndex: number; // 0..72
+  unlockedLevel: number; // 1..6
   completedCount: number;
   totalScoreSum: number;
   certificateNumber: string;
@@ -76,6 +77,36 @@ export interface CloudSubmission {
   teacherNote: string;
   teacherName: string;
   gradedByUid: string;
+}
+
+export type LevelAttitudeCode = 'BSB' | 'BSH' | 'MB';
+
+export interface CloudLevelReport {
+  id: string;
+  studentId: string;
+  parentUid: string;
+  levelId: number; // 1..6
+  status: 'issued' | 'signed_uploaded';
+  readingScore: number;
+  mathScore: number;
+  logicScore: number;
+  motorikScore: number;
+  averageScore: number;
+  attitudeDiscipline: LevelAttitudeCode;
+  attitudeSocial: LevelAttitudeCode;
+  attitudeConfidence: LevelAttitudeCode;
+  attendancePresent: number;
+  attendanceExcused: number;
+  promotionDecision: string;
+  teacherNote: string;
+  teacherName: string;
+  issuedByUid: string;
+  issuedDate: string;
+  signedFileName: string;
+  signedAttachmentDataUrl: string;
+  parentSignedName: string;
+  parentNote: string;
+  signedAt: string;
 }
 
 export async function fetchSchoolSettings(): Promise<CloudSchoolSettings | null> {
@@ -254,6 +285,7 @@ export async function enrollNewStudent(params: {
     name: params.childName.trim().slice(0, 80),
     ageGroup: params.ageGroup.slice(0, 50),
     unlockedIndex: 0,
+    unlockedLevel: 1,
     completedCount: 0,
     totalScoreSum: 0,
     certificateNumber: `NSTD/CERT/2026/${certSuffix}`,
@@ -296,6 +328,7 @@ export async function fetchStudentsForRole(isStaffRole: boolean, uid: string): P
         name: String(data.name),
         ageGroup: String(data.ageGroup),
         unlockedIndex: Number(data.unlockedIndex ?? 0),
+        unlockedLevel: Number(data.unlockedLevel ?? 1),
         completedCount: Number(data.completedCount ?? 0),
         totalScoreSum: Number(data.totalScoreSum ?? 0),
         certificateNumber: String(data.certificateNumber || ''),
@@ -393,6 +426,7 @@ export function subscribeStudentsForRole(
           name: String(data.name),
           ageGroup: String(data.ageGroup),
           unlockedIndex: Number(data.unlockedIndex ?? 0),
+          unlockedLevel: Number(data.unlockedLevel ?? 1),
           completedCount: Number(data.completedCount ?? 0),
           totalScoreSum: Number(data.totalScoreSum ?? 0),
           certificateNumber: String(data.certificateNumber || ''),
@@ -578,7 +612,7 @@ export async function gradeSubmissionAndUnlockNext(params: {
   );
   const newCompletedCount = Math.min(WORKSHEETS.length, otherGraded.length + 1);
   const newTotalScoreSum = Math.min(
-    1800,
+    7200,
     otherGraded.reduce((sum, s) => sum + s.score, 0) + clampedScore
   );
   const nextUnlocked = Math.min(
@@ -637,6 +671,180 @@ export async function gradeSubmissionAndUnlockNext(params: {
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `submissions/${submissionId}`);
+  }
+}
+
+export function subscribeLevelReportsForRole(
+  isStaffRole: boolean,
+  uid: string,
+  onData: (reports: CloudLevelReport[]) => void
+): Unsubscribe {
+  const path = 'level_reports';
+  const q = isStaffRole
+    ? query(collection(db, 'level_reports'), orderBy('updatedAt', 'desc'), limit(200))
+    : query(collection(db, 'level_reports'), where('parentUid', '==', uid), limit(100));
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: CloudLevelReport[] = snap.docs.map((d) => {
+        const data = d.data();
+        return {
+          id: String(data.id || d.id),
+          studentId: String(data.studentId),
+          parentUid: String(data.parentUid),
+          levelId: Number(data.levelId ?? 1),
+          status: (data.status as CloudLevelReport['status']) || 'issued',
+          readingScore: Number(data.readingScore ?? 0),
+          mathScore: Number(data.mathScore ?? 0),
+          logicScore: Number(data.logicScore ?? 0),
+          motorikScore: Number(data.motorikScore ?? 0),
+          averageScore: Number(data.averageScore ?? 0),
+          attitudeDiscipline: (data.attitudeDiscipline as LevelAttitudeCode) || 'BSH',
+          attitudeSocial: (data.attitudeSocial as LevelAttitudeCode) || 'BSH',
+          attitudeConfidence: (data.attitudeConfidence as LevelAttitudeCode) || 'BSH',
+          attendancePresent: Number(data.attendancePresent ?? 12),
+          attendanceExcused: Number(data.attendanceExcused ?? 0),
+          promotionDecision: String(data.promotionDecision || ''),
+          teacherNote: String(data.teacherNote || ''),
+          teacherName: String(data.teacherName || ''),
+          issuedByUid: String(data.issuedByUid || ''),
+          issuedDate: String(data.issuedDate || ''),
+          signedFileName: String(data.signedFileName || ''),
+          signedAttachmentDataUrl: String(data.signedAttachmentDataUrl || ''),
+          parentSignedName: String(data.parentSignedName || ''),
+          parentNote: String(data.parentNote || ''),
+          signedAt: String(data.signedAt || ''),
+        };
+      });
+      onData(list);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function saveLevelReport(params: {
+  student: CloudStudent;
+  levelId: number;
+  existingReport?: CloudLevelReport;
+  readingScore: number;
+  mathScore: number;
+  logicScore: number;
+  motorikScore: number;
+  attitudeDiscipline: LevelAttitudeCode;
+  attitudeSocial: LevelAttitudeCode;
+  attitudeConfidence: LevelAttitudeCode;
+  attendancePresent: number;
+  attendanceExcused: number;
+  promotionDecision: string;
+  teacherNote: string;
+  teacherName: string;
+  issuedDate: string;
+}): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Silakan login terlebih dahulu.');
+  const reportId = `${params.student.id}_L${params.levelId}`;
+  const path = `level_reports/${reportId}`;
+
+  const clamp100 = (n: number) => Math.max(0, Math.min(100, Math.round(n)));
+  const r = clamp100(params.readingScore);
+  const m = clamp100(params.mathScore);
+  const l = clamp100(params.logicScore);
+  const mot = clamp100(params.motorikScore);
+  const avg = Math.round((r + m + l + mot) / 4);
+
+  const safeFields = {
+    readingScore: r,
+    mathScore: m,
+    logicScore: l,
+    motorikScore: mot,
+    averageScore: avg,
+    attitudeDiscipline: params.attitudeDiscipline,
+    attitudeSocial: params.attitudeSocial,
+    attitudeConfidence: params.attitudeConfidence,
+    attendancePresent: clamp100(params.attendancePresent),
+    attendanceExcused: clamp100(params.attendanceExcused),
+    promotionDecision: params.promotionDecision.trim().slice(0, 100) || `Naik ke Level ${Math.min(6, params.levelId + 1)}`,
+    teacherNote: params.teacherNote.trim().slice(0, 600),
+    teacherName: params.teacherName.trim().slice(0, 80) || 'Guru RUANG NSTD',
+    issuedByUid: uid,
+    issuedDate: params.issuedDate.trim().slice(0, 20) || new Date().toISOString().slice(0, 10),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    if (params.existingReport) {
+      await updateDoc(doc(db, 'level_reports', reportId), safeFields);
+    } else {
+      await setDoc(doc(db, 'level_reports', reportId), {
+        id: reportId,
+        studentId: params.student.id,
+        parentUid: params.student.parentUid,
+        levelId: params.levelId,
+        status: 'issued',
+        ...safeFields,
+        signedFileName: '',
+        signedAttachmentDataUrl: '',
+        parentSignedName: '',
+        parentNote: '',
+        signedAt: '',
+        createdAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function uploadSignedLevelReportAndUnlockNext(params: {
+  student: CloudStudent;
+  report: CloudLevelReport;
+  signedFileName: string;
+  signedAttachmentDataUrl: string;
+  parentSignedName: string;
+  parentNote: string;
+}): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Silakan login terlebih dahulu.');
+  const reportId = params.report.id;
+  const path = `level_reports/${reportId}`;
+  const today = new Date().toISOString().slice(0, 10);
+
+  const safeAttachment = params.signedAttachmentDataUrl.slice(0, 150000);
+  const safeSignedName = params.parentSignedName.trim().slice(0, 80);
+  if (!safeAttachment && safeSignedName.length < 2) {
+    throw new Error('Silakan gambar tanda tangan digital atau unggah foto raport yang telah ditandatangani.');
+  }
+
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'level_reports', reportId), {
+      status: 'signed_uploaded',
+      signedFileName: (params.signedFileName || 'Tanda Tangan Digital Wali Murid').slice(0, 120),
+      signedAttachmentDataUrl: safeAttachment,
+      parentSignedName: safeSignedName || params.student.parentName.slice(0, 80),
+      parentNote: params.parentNote.trim().slice(0, 300),
+      signedAt: today,
+      updatedAt: serverTimestamp(),
+    });
+
+    const currentUnlockedLevel = params.student.unlockedLevel || 1;
+    if (currentUnlockedLevel === params.report.levelId && params.report.levelId < 6) {
+      const nextLevel = params.report.levelId + 1;
+      const minNextIdx = params.report.levelId * 12;
+      const clampedIdx = Math.min(nextLevel * 12, Math.max(params.student.unlockedIndex, minNextIdx));
+      batch.update(doc(db, 'students', params.student.id), {
+        unlockedLevel: nextLevel,
+        unlockedIndex: clampedIdx,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
